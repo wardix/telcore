@@ -20,35 +20,35 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 anyhow = "1"
-argon2 = "0.5"
+argon2 = "0.6"
 async-nats = { version = "0.53", default-features = false, features = ["jetstream", "ring", "server_2_10", "nuid"] }
 axum = "0.8"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 futures = "0.3"
 hex = "0.4"
 http = "1"
 http-body-util = "0.1"
-jsonwebtoken = "9"
-metrics = "0.24"
-metrics-exporter-prometheus = "0.16"
+jsonwebtoken = "12"
+metrics = "0.25"
+metrics-exporter-prometheus = "0.19"
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "rust_decimal", "uuid", "chrono", "json"] }
+sha2 = "0.11"
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "rust_decimal", "uuid", "chrono", "json"] }
 telcore-core = { path = "crates/core" }
 telcore-db = { path = "crates/db" }
 telcore-events = { path = "crates/events" }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["cors"] }
+tower-http = { version = "0.7", features = ["cors"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
-utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid", "decimal"] }
+utoipa = { version = "6", features = ["axum_extras", "chrono", "uuid", "decimal"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 zeroize = { version = "1", features = ["derive"] }
