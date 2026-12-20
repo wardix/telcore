@@ -22,7 +22,7 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 aes-gcm = "0.10"
 anyhow = "1"
-argon2 = "0.5"
+argon2 = "0.6"
 async-nats = { version = "0.53", default-features = false, features = ["jetstream", "ring", "server_2_10", "nuid"] }
 axum = "0.8"
 base64 = "0.22"
