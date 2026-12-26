@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use telcore_core::{
     advance_approval_step, compute_webhook_retry_backoff, evaluate_approval_workflow,
     format_entity_invoice_number, generate_public_api_key, hash_public_api_key,
@@ -186,20 +186,21 @@ pub async fn create_legal_entity(
         return Err(DbError::Validation("nama entitas legal wajib diisi".into()));
     }
 
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        LegalEntityRecord,
         r#"
         INSERT INTO legal_entities (code, name, entity_kind, parent_entity_id, npwp, tax_address, invoice_prefix)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING id, code, name, entity_kind, parent_entity_id, npwp, tax_address, invoice_prefix, is_active, created_at
         "#,
+        code,
+        name,
+        kind.as_str(),
+        input.parent_entity_id,
+        npwp,
+        input.tax_address.trim(),
+        prefix,
     )
-    .bind(code)
-    .bind(name)
-    .bind(kind.as_str())
-    .bind(input.parent_entity_id)
-    .bind(npwp)
-    .bind(input.tax_address.trim())
-    .bind(prefix)
     .fetch_one(pool)
     .await
     .map_err(|e| match &e {
@@ -209,22 +210,12 @@ pub async fn create_legal_entity(
         _ => DbError::Sqlx(e),
     })?;
 
-    Ok(LegalEntityRecord {
-        id: row.get("id"),
-        code: row.get("code"),
-        name: row.get("name"),
-        entity_kind: row.get("entity_kind"),
-        parent_entity_id: row.get("parent_entity_id"),
-        npwp: row.get("npwp"),
-        tax_address: row.get("tax_address"),
-        invoice_prefix: row.get("invoice_prefix"),
-        is_active: row.get("is_active"),
-        created_at: row.get("created_at"),
-    })
+    Ok(row)
 }
 
 pub async fn list_legal_entities(pool: &PgPool) -> Result<Vec<LegalEntityRecord>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as!(
+        LegalEntityRecord,
         r#"
         SELECT id, code, name, entity_kind, parent_entity_id, npwp, tax_address, invoice_prefix, is_active, created_at
         FROM legal_entities
@@ -234,21 +225,7 @@ pub async fn list_legal_entities(pool: &PgPool) -> Result<Vec<LegalEntityRecord>
     .fetch_all(pool)
     .await?;
 
-    Ok(rows
-        .into_iter()
-        .map(|row| LegalEntityRecord {
-            id: row.get("id"),
-            code: row.get("code"),
-            name: row.get("name"),
-            entity_kind: row.get("entity_kind"),
-            parent_entity_id: row.get("parent_entity_id"),
-            npwp: row.get("npwp"),
-            tax_address: row.get("tax_address"),
-            invoice_prefix: row.get("invoice_prefix"),
-            is_active: row.get("is_active"),
-            created_at: row.get("created_at"),
-        })
-        .collect())
+    Ok(rows)
 }
 
 pub async fn assign_branch_to_entity(
@@ -256,12 +233,13 @@ pub async fn assign_branch_to_entity(
     legal_entity_id: Uuid,
     branch_id: Uuid,
 ) -> Result<(), DbError> {
-    let res =
-        sqlx::query("UPDATE branches SET legal_entity_id = $1, updated_at = NOW() WHERE id = $2")
-            .bind(legal_entity_id)
-            .bind(branch_id)
-            .execute(pool)
-            .await?;
+    let res = sqlx::query!(
+        "UPDATE branches SET legal_entity_id = $1, updated_at = NOW() WHERE id = $2",
+        legal_entity_id,
+        branch_id,
+    )
+    .execute(pool)
+    .await?;
     if res.rows_affected() == 0 {
         return Err(DbError::Validation("cabang tidak ditemukan".into()));
     }
@@ -274,14 +252,15 @@ pub async fn allocate_entity_invoice_number(
     period_ym: &str,
 ) -> Result<String, DbError> {
     let mut tx = pool.begin().await?;
-    let entity = sqlx::query("SELECT invoice_prefix FROM legal_entities WHERE id = $1")
-        .bind(legal_entity_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| DbError::Validation("entitas legal tidak ditemukan".into()))?;
-    let prefix: String = entity.get("invoice_prefix");
+    let prefix: String = sqlx::query_scalar!(
+        "SELECT invoice_prefix FROM legal_entities WHERE id = $1",
+        legal_entity_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| DbError::Validation("entitas legal tidak ditemukan".into()))?;
 
-    let seq: i64 = sqlx::query_scalar(
+    let seq: i64 = sqlx::query_scalar!(
         r#"
         INSERT INTO entity_invoice_sequences (legal_entity_id, period_ym, last_seq)
         VALUES ($1, $2, 1)
@@ -289,9 +268,9 @@ pub async fn allocate_entity_invoice_number(
         DO UPDATE SET last_seq = entity_invoice_sequences.last_seq + 1, updated_at = NOW()
         RETURNING last_seq
         "#,
+        legal_entity_id,
+        period_ym.trim(),
     )
-    .bind(legal_entity_id)
-    .bind(period_ym.trim())
     .fetch_one(&mut *tx)
     .await?;
 
@@ -305,38 +284,30 @@ pub async fn entity_tax_report_summary(
     pool: &PgPool,
     legal_entity_id: Uuid,
 ) -> Result<EntityTaxReportSummary, DbError> {
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        EntityTaxReportSummary,
         r#"
         SELECT
             e.id AS legal_entity_id,
             e.code AS entity_code,
             e.name AS entity_name,
             e.npwp,
-            COUNT(i.id)::bigint AS invoice_count,
-            COALESCE(SUM(i.subtotal_amount), 0) AS subtotal_amount,
-            COALESCE(SUM(GREATEST(i.total_amount - i.subtotal_amount + i.discount_amount, 0)), 0) AS tax_amount,
-            COALESCE(SUM(i.total_amount), 0) AS total_amount
+            COUNT(i.id)::bigint AS "invoice_count!",
+            COALESCE(SUM(i.subtotal_amount), 0) AS "subtotal_amount!",
+            COALESCE(SUM(GREATEST(i.total_amount - i.subtotal_amount + i.discount_amount, 0)), 0) AS "tax_amount!",
+            COALESCE(SUM(i.total_amount), 0) AS "total_amount!"
         FROM legal_entities e
         LEFT JOIN invoices i ON i.legal_entity_id = e.id AND i.status <> 'void'
         WHERE e.id = $1
         GROUP BY e.id, e.code, e.name, e.npwp
         "#,
+        legal_entity_id,
     )
-    .bind(legal_entity_id)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| DbError::Validation("entitas legal tidak ditemukan".into()))?;
 
-    Ok(EntityTaxReportSummary {
-        legal_entity_id: row.get("legal_entity_id"),
-        entity_code: row.get("entity_code"),
-        entity_name: row.get("entity_name"),
-        npwp: row.get("npwp"),
-        invoice_count: row.get("invoice_count"),
-        subtotal_amount: row.get("subtotal_amount"),
-        tax_amount: row.get("tax_amount"),
-        total_amount: row.get("total_amount"),
-    })
+    Ok(row)
 }
 
 pub async fn create_approval_workflow(
@@ -352,35 +323,35 @@ pub async fn create_approval_workflow(
     }
 
     let mut tx = pool.begin().await?;
-    let wf_row = sqlx::query(
+    let wf_row = sqlx::query!(
         r#"
         INSERT INTO approval_workflows (legal_entity_id, name, resource_type)
         VALUES ($1, $2, $3)
         RETURNING id, legal_entity_id, name, resource_type, is_active, created_at
         "#,
+        input.legal_entity_id,
+        input.name.trim(),
+        res_type.as_str(),
     )
-    .bind(input.legal_entity_id)
-    .bind(input.name.trim())
-    .bind(res_type.as_str())
     .fetch_one(&mut *tx)
     .await?;
 
-    let wf_id: Uuid = wf_row.get("id");
+    let wf_id = wf_row.id;
     let mut sorted_steps = input.steps;
     sorted_steps.sort_by_key(|s| s.step_order);
 
     for step in &sorted_steps {
-        sqlx::query(
+        sqlx::query!(
             r#"
             INSERT INTO approval_workflow_steps (workflow_id, step_order, approver_role, min_threshold, max_threshold)
             VALUES ($1, $2, $3, $4, $5)
             "#,
+            wf_id,
+            step.step_order,
+            step.approver_role.trim(),
+            step.min_threshold,
+            step.max_threshold,
         )
-        .bind(wf_id)
-        .bind(step.step_order)
-        .bind(step.approver_role.trim())
-        .bind(step.min_threshold)
-        .bind(step.max_threshold)
         .execute(&mut *tx)
         .await?;
     }
@@ -388,19 +359,19 @@ pub async fn create_approval_workflow(
     tx.commit().await?;
     Ok(ApprovalWorkflowRecord {
         id: wf_id,
-        legal_entity_id: wf_row.get("legal_entity_id"),
-        name: wf_row.get("name"),
-        resource_type: wf_row.get("resource_type"),
-        is_active: wf_row.get("is_active"),
+        legal_entity_id: wf_row.legal_entity_id,
+        name: wf_row.name,
+        resource_type: wf_row.resource_type,
+        is_active: wf_row.is_active,
         steps: sorted_steps,
-        created_at: wf_row.get("created_at"),
+        created_at: wf_row.created_at,
     })
 }
 
 pub async fn list_approval_workflows(
     pool: &PgPool,
 ) -> Result<Vec<ApprovalWorkflowRecord>, DbError> {
-    let wfs = sqlx::query(
+    let wfs = sqlx::query!(
         "SELECT id, legal_entity_id, name, resource_type, is_active, created_at FROM approval_workflows ORDER BY created_at DESC",
     )
     .fetch_all(pool)
@@ -408,30 +379,22 @@ pub async fn list_approval_workflows(
 
     let mut out = Vec::with_capacity(wfs.len());
     for wf in wfs {
-        let wf_id: Uuid = wf.get("id");
-        let step_rows = sqlx::query(
+        let wf_id = wf.id;
+        let steps = sqlx::query_as!(
+            ApprovalRuleStep,
             "SELECT step_order, approver_role, min_threshold, max_threshold FROM approval_workflow_steps WHERE workflow_id = $1 ORDER BY step_order ASC",
+            wf_id,
         )
-        .bind(wf_id)
         .fetch_all(pool)
         .await?;
-        let steps = step_rows
-            .into_iter()
-            .map(|r| ApprovalRuleStep {
-                step_order: r.get("step_order"),
-                approver_role: r.get("approver_role"),
-                min_threshold: r.get("min_threshold"),
-                max_threshold: r.get("max_threshold"),
-            })
-            .collect();
         out.push(ApprovalWorkflowRecord {
             id: wf_id,
-            legal_entity_id: wf.get("legal_entity_id"),
-            name: wf.get("name"),
-            resource_type: wf.get("resource_type"),
-            is_active: wf.get("is_active"),
+            legal_entity_id: wf.legal_entity_id,
+            name: wf.name,
+            resource_type: wf.resource_type,
+            is_active: wf.is_active,
             steps,
-            created_at: wf.get("created_at"),
+            created_at: wf.created_at,
         });
     }
     Ok(out)
@@ -441,30 +404,22 @@ pub async fn submit_approval_request(
     pool: &PgPool,
     input: SubmitApprovalRequestInput,
 ) -> Result<ApprovalRequestRecord, DbError> {
-    let wf = sqlx::query(
+    let wf = sqlx::query!(
         "SELECT id, resource_type FROM approval_workflows WHERE id = $1 AND is_active = TRUE",
+        input.workflow_id,
     )
-    .bind(input.workflow_id)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| DbError::Validation("approval workflow aktif tidak ditemukan".into()))?;
-    let resource_type: String = wf.get("resource_type");
+    let resource_type = wf.resource_type;
 
-    let step_rows = sqlx::query(
+    let steps = sqlx::query_as!(
+        ApprovalRuleStep,
         "SELECT step_order, approver_role, min_threshold, max_threshold FROM approval_workflow_steps WHERE workflow_id = $1 ORDER BY step_order ASC",
+        input.workflow_id,
     )
-    .bind(input.workflow_id)
     .fetch_all(pool)
     .await?;
-    let steps: Vec<ApprovalRuleStep> = step_rows
-        .into_iter()
-        .map(|r| ApprovalRuleStep {
-            step_order: r.get("step_order"),
-            approver_role: r.get("approver_role"),
-            min_threshold: r.get("min_threshold"),
-            max_threshold: r.get("max_threshold"),
-        })
-        .collect();
 
     let eval = evaluate_approval_workflow(input.metric_value, &steps)
         .map_err(|e| DbError::Validation(e.to_string()))?;
@@ -475,7 +430,8 @@ pub async fn submit_approval_request(
         (1, "approved")
     };
 
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        ApprovalRequestRecord,
         r#"
         INSERT INTO approval_requests (
             legal_entity_id, workflow_id, resource_type, resource_id,
@@ -485,30 +441,19 @@ pub async fn submit_approval_request(
         RETURNING id, legal_entity_id, workflow_id, resource_type, resource_id,
                   metric_value, current_step, total_steps, status, created_at
         "#,
+        input.legal_entity_id,
+        input.workflow_id,
+        resource_type,
+        input.resource_id,
+        input.metric_value,
+        total_steps,
+        status,
+        input.requested_by,
     )
-    .bind(input.legal_entity_id)
-    .bind(input.workflow_id)
-    .bind(resource_type)
-    .bind(input.resource_id)
-    .bind(input.metric_value)
-    .bind(total_steps)
-    .bind(status)
-    .bind(input.requested_by)
     .fetch_one(pool)
     .await?;
 
-    Ok(ApprovalRequestRecord {
-        id: row.get("id"),
-        legal_entity_id: row.get("legal_entity_id"),
-        workflow_id: row.get("workflow_id"),
-        resource_type: row.get("resource_type"),
-        resource_id: row.get("resource_id"),
-        metric_value: row.get("metric_value"),
-        current_step: row.get("current_step"),
-        total_steps: row.get("total_steps"),
-        status: row.get("status"),
-        created_at: row.get("created_at"),
-    })
+    Ok(row)
 }
 
 pub async fn decide_approval_request(
@@ -517,47 +462,53 @@ pub async fn decide_approval_request(
     input: DecideApprovalInput,
 ) -> Result<ApprovalRequestRecord, DbError> {
     let mut tx = pool.begin().await?;
-    let req = sqlx::query(
+    let req = sqlx::query!(
         r#"
         SELECT id, current_step, total_steps, status
         FROM approval_requests
         WHERE id = $1
         FOR UPDATE
         "#,
+        request_id,
     )
-    .bind(request_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| DbError::Validation("approval request tidak ditemukan".into()))?;
 
-    let status: String = req.get("status");
+    let status = req.status;
     if status != "pending" {
         return Err(DbError::Conflict(format!(
             "approval request sudah berstatus '{status}'"
         )));
     }
-    let current_step: i32 = req.get("current_step");
-    let total_steps: i32 = req.get("total_steps");
+    let current_step = req.current_step;
+    let total_steps = req.total_steps;
 
     let (next_step, next_status) = advance_approval_step(current_step, total_steps, input.approve)
         .map_err(|e| DbError::Validation(e.to_string()))?;
 
-    sqlx::query(
+    let decision = if input.approve {
+        "approved"
+    } else {
+        "rejected"
+    };
+    sqlx::query!(
         r#"
         INSERT INTO approval_decisions (request_id, step_order, decision, actor_id, actor_role, notes)
         VALUES ($1, $2, $3, $4, $5, $6)
         "#,
+        request_id,
+        current_step,
+        decision,
+        input.actor_id,
+        input.actor_role.trim(),
+        input.notes.as_deref(),
     )
-    .bind(request_id)
-    .bind(current_step)
-    .bind(if input.approve { "approved" } else { "rejected" })
-    .bind(input.actor_id)
-    .bind(input.actor_role.trim())
-    .bind(input.notes.as_deref())
     .execute(&mut *tx)
     .await?;
 
-    let updated = sqlx::query(
+    let updated = sqlx::query_as!(
+        ApprovalRequestRecord,
         r#"
         UPDATE approval_requests
         SET current_step = $2, status = $3, updated_at = NOW()
@@ -565,26 +516,15 @@ pub async fn decide_approval_request(
         RETURNING id, legal_entity_id, workflow_id, resource_type, resource_id,
                   metric_value, current_step, total_steps, status, created_at
         "#,
+        request_id,
+        next_step,
+        next_status.as_str(),
     )
-    .bind(request_id)
-    .bind(next_step)
-    .bind(next_status.as_str())
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(ApprovalRequestRecord {
-        id: updated.get("id"),
-        legal_entity_id: updated.get("legal_entity_id"),
-        workflow_id: updated.get("workflow_id"),
-        resource_type: updated.get("resource_type"),
-        resource_id: updated.get("resource_id"),
-        metric_value: updated.get("metric_value"),
-        current_step: updated.get("current_step"),
-        total_steps: updated.get("total_steps"),
-        status: updated.get("status"),
-        created_at: updated.get("created_at"),
-    })
+    Ok(updated)
 }
 
 pub async fn create_public_api_key(
@@ -602,30 +542,30 @@ pub async fn create_public_api_key(
         input.scopes
     };
 
-    let row = sqlx::query(
+    let row = sqlx::query!(
         r#"
         INSERT INTO public_api_keys (legal_entity_id, name, key_prefix, key_hash, scopes, created_by)
         VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING id, legal_entity_id, name, key_prefix, scopes, created_at
         "#,
+        input.legal_entity_id,
+        input.name.trim(),
+        &generated.key_prefix,
+        &generated.key_hash,
+        &scopes,
+        input.created_by,
     )
-    .bind(input.legal_entity_id)
-    .bind(input.name.trim())
-    .bind(&generated.key_prefix)
-    .bind(&generated.key_hash)
-    .bind(&scopes)
-    .bind(input.created_by)
     .fetch_one(pool)
     .await?;
 
     Ok(CreatedPublicApiKeyRecord {
-        id: row.get("id"),
-        legal_entity_id: row.get("legal_entity_id"),
-        name: row.get("name"),
-        key_prefix: row.get("key_prefix"),
+        id: row.id,
+        legal_entity_id: row.legal_entity_id,
+        name: row.name,
+        key_prefix: row.key_prefix,
         plaintext_key: generated.plaintext,
-        scopes: row.get("scopes"),
-        created_at: row.get("created_at"),
+        scopes: row.scopes,
+        created_at: row.created_at,
     })
 }
 
@@ -634,30 +574,32 @@ pub async fn verify_public_api_key(
     plaintext_key: &str,
 ) -> Result<Option<VerifiedPublicApiKey>, DbError> {
     let key_hash = hash_public_api_key(plaintext_key);
-    let row = sqlx::query(
+    let row = sqlx::query!(
         r#"
         SELECT k.id, k.legal_entity_id, e.code AS entity_code, k.name, k.scopes
         FROM public_api_keys k
         JOIN legal_entities e ON e.id = k.legal_entity_id
         WHERE k.key_hash = $1 AND k.is_active = TRUE AND k.revoked_at IS NULL
         "#,
+        key_hash,
     )
-    .bind(key_hash)
     .fetch_optional(pool)
     .await?;
 
     if let Some(r) = row {
-        let id: Uuid = r.get("id");
-        let _ = sqlx::query("UPDATE public_api_keys SET last_used_at = NOW() WHERE id = $1")
-            .bind(id)
-            .execute(pool)
-            .await;
+        let id = r.id;
+        let _ = sqlx::query!(
+            "UPDATE public_api_keys SET last_used_at = NOW() WHERE id = $1",
+            id,
+        )
+        .execute(pool)
+        .await;
         Ok(Some(VerifiedPublicApiKey {
             id,
-            legal_entity_id: r.get("legal_entity_id"),
-            entity_code: r.get("entity_code"),
-            name: r.get("name"),
-            scopes: r.get("scopes"),
+            legal_entity_id: r.legal_entity_id,
+            entity_code: r.entity_code,
+            name: r.name,
+            scopes: r.scopes,
         }))
     } else {
         Ok(None)
@@ -665,10 +607,10 @@ pub async fn verify_public_api_key(
 }
 
 pub async fn revoke_public_api_key(pool: &PgPool, key_id: Uuid) -> Result<(), DbError> {
-    let res = sqlx::query(
+    let res = sqlx::query!(
         "UPDATE public_api_keys SET is_active = FALSE, revoked_at = NOW() WHERE id = $1",
+        key_id,
     )
-    .bind(key_id)
     .execute(pool)
     .await?;
     if res.rows_affected() == 0 {
@@ -699,7 +641,8 @@ pub async fn create_webhook_subscription(
         .map_err(|e| DbError::Validation(e.to_string()))?;
     let max_attempts = input.max_attempts.unwrap_or(5).clamp(1, 20);
 
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        WebhookSubscriptionRecord,
         r#"
         INSERT INTO webhook_subscriptions (
             legal_entity_id, name, target_url, event_types,
@@ -708,34 +651,26 @@ pub async fn create_webhook_subscription(
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING id, legal_entity_id, name, target_url, event_types, is_active, max_attempts, created_at
         "#,
+        input.legal_entity_id,
+        input.name.trim(),
+        input.target_url.trim(),
+        &input.event_types,
+        &enc.ciphertext,
+        enc.nonce.as_slice(),
+        max_attempts,
+        input.created_by,
     )
-    .bind(input.legal_entity_id)
-    .bind(input.name.trim())
-    .bind(input.target_url.trim())
-    .bind(&input.event_types)
-    .bind(&enc.ciphertext)
-    .bind(enc.nonce.as_slice())
-    .bind(max_attempts)
-    .bind(input.created_by)
     .fetch_one(pool)
     .await?;
 
-    Ok(WebhookSubscriptionRecord {
-        id: row.get("id"),
-        legal_entity_id: row.get("legal_entity_id"),
-        name: row.get("name"),
-        target_url: row.get("target_url"),
-        event_types: row.get("event_types"),
-        is_active: row.get("is_active"),
-        max_attempts: row.get("max_attempts"),
-        created_at: row.get("created_at"),
-    })
+    Ok(row)
 }
 
 pub async fn list_webhook_subscriptions(
     pool: &PgPool,
 ) -> Result<Vec<WebhookSubscriptionRecord>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as!(
+        WebhookSubscriptionRecord,
         r#"
         SELECT id, legal_entity_id, name, target_url, event_types, is_active, max_attempts, created_at
         FROM webhook_subscriptions
@@ -745,19 +680,7 @@ pub async fn list_webhook_subscriptions(
     .fetch_all(pool)
     .await?;
 
-    Ok(rows
-        .into_iter()
-        .map(|row| WebhookSubscriptionRecord {
-            id: row.get("id"),
-            legal_entity_id: row.get("legal_entity_id"),
-            name: row.get("name"),
-            target_url: row.get("target_url"),
-            event_types: row.get("event_types"),
-            is_active: row.get("is_active"),
-            max_attempts: row.get("max_attempts"),
-            created_at: row.get("created_at"),
-        })
-        .collect())
+    Ok(rows)
 }
 
 pub async fn enqueue_webhook_event(
@@ -767,7 +690,7 @@ pub async fn enqueue_webhook_event(
     event_type: &str,
     payload: serde_json::Value,
 ) -> Result<Vec<WebhookDeliveryRecord>, DbError> {
-    let subs = sqlx::query(
+    let subs = sqlx::query!(
         r#"
         SELECT id, signing_secret_ciphertext, signing_secret_nonce, max_attempts
         FROM webhook_subscriptions
@@ -775,9 +698,9 @@ pub async fn enqueue_webhook_event(
           AND is_active = TRUE
           AND $2 = ANY(event_types)
         "#,
+        legal_entity_id,
+        event_type.trim(),
     )
-    .bind(legal_entity_id)
-    .bind(event_type.trim())
     .fetch_all(pool)
     .await?;
 
@@ -788,10 +711,10 @@ pub async fn enqueue_webhook_event(
     let mut created = Vec::with_capacity(subs.len());
 
     for sub in subs {
-        let sub_id: Uuid = sub.get("id");
-        let ct: Vec<u8> = sub.get("signing_secret_ciphertext");
-        let nonce_vec: Vec<u8> = sub.get("signing_secret_nonce");
-        let max_attempts: i32 = sub.get("max_attempts");
+        let sub_id = sub.id;
+        let ct = sub.signing_secret_ciphertext;
+        let nonce_vec = sub.signing_secret_nonce;
+        let max_attempts = sub.max_attempts;
         let nonce: [u8; 12] = nonce_vec
             .as_slice()
             .try_into()
@@ -807,7 +730,8 @@ pub async fn enqueue_webhook_event(
             .map_err(|e| DbError::Validation(e.to_string()))?;
         let signature = sign_outbound_webhook(secret.expose_secret(), ts, &payload_bytes);
 
-        let row = sqlx::query(
+        let row = sqlx::query_as!(
+            WebhookDeliveryRecord,
             r#"
             INSERT INTO webhook_deliveries (
                 subscription_id, event_type, event_id, timestamp_unix,
@@ -818,18 +742,18 @@ pub async fn enqueue_webhook_event(
                       payload, signature, status, attempts, max_attempts,
                       next_attempt_at, last_http_status, last_error, delivered_at, created_at
             "#,
+            sub_id,
+            event_type.trim(),
+            event_id,
+            ts,
+            &payload,
+            &signature,
+            max_attempts,
         )
-        .bind(sub_id)
-        .bind(event_type.trim())
-        .bind(event_id)
-        .bind(ts)
-        .bind(&payload)
-        .bind(&signature)
-        .bind(max_attempts)
         .fetch_one(pool)
         .await?;
 
-        created.push(map_delivery_row(&row));
+        created.push(row);
     }
 
     Ok(created)
@@ -842,16 +766,16 @@ pub async fn record_webhook_delivery_attempt(
     error_message: Option<&str>,
 ) -> Result<WebhookDeliveryRecord, DbError> {
     let mut tx = pool.begin().await?;
-    let cur = sqlx::query(
+    let cur = sqlx::query!(
         "SELECT attempts, max_attempts FROM webhook_deliveries WHERE id = $1 FOR UPDATE",
+        delivery_id,
     )
-    .bind(delivery_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| DbError::Validation("webhook delivery tidak ditemukan".into()))?;
 
-    let next_attempt = cur.get::<i32, _>("attempts") + 1;
-    let max_attempts: i32 = cur.get("max_attempts");
+    let next_attempt = cur.attempts + 1;
+    let max_attempts = cur.max_attempts;
     let succeeded = http_status
         .map(|s| (200..300).contains(&s))
         .unwrap_or(false);
@@ -870,7 +794,8 @@ pub async fn record_webhook_delivery_attempt(
         ("failed", Utc::now(), None)
     };
 
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        WebhookDeliveryRecord,
         r#"
         UPDATE webhook_deliveries
         SET attempts = $2,
@@ -885,26 +810,27 @@ pub async fn record_webhook_delivery_attempt(
                   payload, signature, status, attempts, max_attempts,
                   next_attempt_at, last_http_status, last_error, delivered_at, created_at
         "#,
+        delivery_id,
+        next_attempt,
+        status,
+        next_attempt_at,
+        http_status,
+        error_message,
+        delivered_at,
     )
-    .bind(delivery_id)
-    .bind(next_attempt)
-    .bind(status)
-    .bind(next_attempt_at)
-    .bind(http_status)
-    .bind(error_message)
-    .bind(delivered_at)
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(map_delivery_row(&row))
+    Ok(row)
 }
 
 pub async fn list_webhook_deliveries(
     pool: &PgPool,
     subscription_id: Uuid,
 ) -> Result<Vec<WebhookDeliveryRecord>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as!(
+        WebhookDeliveryRecord,
         r#"
         SELECT id, subscription_id, event_type, event_id, timestamp_unix,
                payload, signature, status, attempts, max_attempts,
@@ -913,30 +839,10 @@ pub async fn list_webhook_deliveries(
         WHERE subscription_id = $1
         ORDER BY created_at DESC
         "#,
+        subscription_id,
     )
-    .bind(subscription_id)
     .fetch_all(pool)
     .await?;
 
-    Ok(rows.iter().map(map_delivery_row).collect())
-}
-
-fn map_delivery_row(row: &sqlx::postgres::PgRow) -> WebhookDeliveryRecord {
-    WebhookDeliveryRecord {
-        id: row.get("id"),
-        subscription_id: row.get("subscription_id"),
-        event_type: row.get("event_type"),
-        event_id: row.get("event_id"),
-        timestamp_unix: row.get("timestamp_unix"),
-        payload: row.get("payload"),
-        signature: row.get("signature"),
-        status: row.get("status"),
-        attempts: row.get("attempts"),
-        max_attempts: row.get("max_attempts"),
-        next_attempt_at: row.get("next_attempt_at"),
-        last_http_status: row.get("last_http_status"),
-        last_error: row.get("last_error"),
-        delivered_at: row.get("delivered_at"),
-        created_at: row.get("created_at"),
-    }
+    Ok(rows)
 }

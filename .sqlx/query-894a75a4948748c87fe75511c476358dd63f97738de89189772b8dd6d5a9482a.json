@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO inventory_balances (warehouse_id, item_id, quantity_on_hand, updated_at)\n            VALUES ($1, $2, $3, NOW())\n            ON CONFLICT (warehouse_id, item_id)\n            DO UPDATE SET quantity_on_hand = EXCLUDED.quantity_on_hand, updated_at = NOW()\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "894a75a4948748c87fe75511c476358dd63f97738de89189772b8dd6d5a9482a"
+}

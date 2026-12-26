@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COALESCE(SUM(received_qty), 0::numeric(18,4)) AS \"total_received!\",\n               MAX(created_at) AS latest_gr_at\n        FROM goods_receipts\n        WHERE purchase_order_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total_received!",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 1,
+        "name": "latest_gr_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "eb605f71f21f6ebd982345f5fdbac395ab449ca5beee3962c6879fc65f2e47ff"
+}

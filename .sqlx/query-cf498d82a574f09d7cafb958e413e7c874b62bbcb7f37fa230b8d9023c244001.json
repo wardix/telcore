@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO vendor_price_history (vendor_name, item_id, purchase_order_id, unit_cost, lead_time_days)\n        VALUES ($1, $2, $3, $4, $5)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cf498d82a574f09d7cafb958e413e7c874b62bbcb7f37fa230b8d9023c244001"
+}

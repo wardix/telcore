@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT step_order, approver_role, min_threshold, max_threshold FROM approval_workflow_steps WHERE workflow_id = $1 ORDER BY step_order ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "step_order",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "approver_role",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "min_threshold",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 3,
+        "name": "max_threshold",
+        "type_info": "Numeric"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f51ecf9879efac981f6b6a16dd16a6ab3805bfc1609500f50a0cac24f74d38d3"
+}

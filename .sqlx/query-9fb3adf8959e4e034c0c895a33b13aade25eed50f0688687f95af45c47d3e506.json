@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE serialized_devices\n        SET warranty_start_date = $2,\n            warranty_end_date = $3,\n            manufacturer_name = $4,\n            distributor_name = $5,\n            updated_at = NOW()\n        WHERE id = $1\n        RETURNING id, serial_number, warranty_start_date, warranty_end_date,\n                  manufacturer_name, distributor_name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "serial_number",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "warranty_start_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 3,
+        "name": "warranty_end_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 4,
+        "name": "manufacturer_name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "distributor_name",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Date",
+        "Varchar",
+        "Varchar"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "9fb3adf8959e4e034c0c895a33b13aade25eed50f0688687f95af45c47d3e506"
+}

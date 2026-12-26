@@ -1,0 +1,133 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE vendor_bills\n        SET match_status = $2,\n            reviewed_by = $3,\n            reviewed_at = NOW(),\n            review_notes = $4,\n            updated_at = NOW()\n        WHERE id = $1\n        RETURNING id, bill_number, purchase_order_id, vendor_name,\n                  po_ordered_qty, gr_received_qty, billed_qty,\n                  po_unit_cost, billed_unit_cost,\n                  qty_variance, unit_price_variance, total_variance, billed_total,\n                  match_status, discrepancy_reasons, reviewed_by, reviewed_at,\n                  review_notes, created_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "bill_number",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "purchase_order_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "vendor_name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "po_ordered_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 5,
+        "name": "gr_received_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 6,
+        "name": "billed_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 7,
+        "name": "po_unit_cost",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 8,
+        "name": "billed_unit_cost",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 9,
+        "name": "qty_variance",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 10,
+        "name": "unit_price_variance",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 11,
+        "name": "total_variance",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 12,
+        "name": "billed_total",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 13,
+        "name": "match_status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 14,
+        "name": "discrepancy_reasons",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 15,
+        "name": "reviewed_by",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 16,
+        "name": "reviewed_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 17,
+        "name": "review_notes",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 18,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Varchar",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "37ee7b82abcc2808284a274c16a6ec205a61ee099d8b35a47e5621050ef0c8f3"
+}

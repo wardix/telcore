@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO inventory_reorder_policies (\n            warehouse_id, item_id, min_stock_qty, reorder_qty, notify_channel, is_active, updated_at\n        )\n        VALUES ($1, $2, $3, $4, $5, TRUE, NOW())\n        ON CONFLICT (warehouse_id, item_id)\n        DO UPDATE SET\n            min_stock_qty = EXCLUDED.min_stock_qty,\n            reorder_qty = EXCLUDED.reorder_qty,\n            notify_channel = EXCLUDED.notify_channel,\n            is_active = TRUE,\n            updated_at = NOW()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eca07a7a734c204c9dc90136c80978fcab4f5cd593e9683bfa1201689463e9c8"
+}

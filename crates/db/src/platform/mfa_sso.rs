@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use telcore_core::{
     build_otpauth_uri, decrypt_mfa_material, encrypt_mfa_material, generate_recovery_codes,
     generate_refresh_token, generate_totp_secret, hash_password, hash_recovery_code,
@@ -113,7 +113,7 @@ pub async fn enroll_totp(
 
     let mut tx = pool.begin().await?;
 
-    sqlx::query(
+    sqlx::query!(
         r#"
         INSERT INTO user_mfa_totp (user_id, secret_ciphertext, secret_nonce, is_enabled, enrolled_at, verified_at, last_used_step, updated_at)
         VALUES ($1, $2, $3, FALSE, NOW(), NULL, NULL, NOW())
@@ -126,33 +126,35 @@ pub async fn enroll_totp(
             last_used_step = NULL,
             updated_at = NOW()
         "#,
+        user_id,
+        &secret_ct,
+        &secret_nonce,
     )
-    .bind(user_id)
-    .bind(&secret_ct)
-    .bind(&secret_nonce)
     .execute(&mut *tx)
     .await
     .map_err(map_pg_err)?;
 
-    sqlx::query("DELETE FROM user_mfa_recovery_codes WHERE user_id = $1")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM user_mfa_recovery_codes WHERE user_id = $1",
+        user_id,
+    )
+    .execute(&mut *tx)
+    .await?;
 
     for code in &recovery_codes {
         let code_hash = hash_recovery_code(code);
         let (ct, nonce) = encrypt_mfa_material(master_key, code)
             .map_err(|e| DbError::Validation(e.to_string()))?;
-        sqlx::query(
+        sqlx::query!(
             r#"
             INSERT INTO user_mfa_recovery_codes (user_id, code_hash, code_ciphertext, code_nonce)
             VALUES ($1, $2, $3, $4)
             "#,
+            user_id,
+            &code_hash,
+            &ct,
+            &nonce,
         )
-        .bind(user_id)
-        .bind(&code_hash)
-        .bind(&ct)
-        .bind(&nonce)
         .execute(&mut *tx)
         .await
         .map_err(map_pg_err)?;
@@ -175,19 +177,20 @@ pub async fn confirm_totp_enrollment(
     code: &str,
     now: DateTime<Utc>,
 ) -> Result<bool, DbError> {
-    let row =
-        sqlx::query("SELECT secret_ciphertext, secret_nonce FROM user_mfa_totp WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
+    let row = sqlx::query!(
+        "SELECT secret_ciphertext, secret_nonce FROM user_mfa_totp WHERE user_id = $1",
+        user_id,
+    )
+    .fetch_optional(pool)
+    .await?;
 
     let Some(row) = row else {
         return Err(DbError::Validation(
             "totp is not enrolled for this user".into(),
         ));
     };
-    let ct: Vec<u8> = row.try_get("secret_ciphertext")?;
-    let nonce: Vec<u8> = row.try_get("secret_nonce")?;
+    let ct = row.secret_ciphertext;
+    let nonce = row.secret_nonce;
     let secret = decrypt_mfa_material(master_key, &ct, &nonce)
         .map_err(|e| DbError::Validation(e.to_string()))?;
 
@@ -198,16 +201,16 @@ pub async fn confirm_totp_enrollment(
         return Ok(false);
     };
 
-    sqlx::query(
+    sqlx::query!(
         r#"
         UPDATE user_mfa_totp
         SET is_enabled = TRUE, verified_at = $2, last_used_step = $3, updated_at = NOW()
         WHERE user_id = $1
         "#,
+        user_id,
+        now,
+        step,
     )
-    .bind(user_id)
-    .bind(now)
-    .bind(step)
     .execute(pool)
     .await?;
 
@@ -215,11 +218,12 @@ pub async fn confirm_totp_enrollment(
 }
 
 pub async fn is_totp_enabled(pool: &PgPool, user_id: Uuid) -> Result<bool, DbError> {
-    let enabled: Option<bool> =
-        sqlx::query_scalar("SELECT is_enabled FROM user_mfa_totp WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
+    let enabled: Option<bool> = sqlx::query_scalar!(
+        "SELECT is_enabled FROM user_mfa_totp WHERE user_id = $1",
+        user_id,
+    )
+    .fetch_optional(pool)
+    .await?;
     Ok(enabled.unwrap_or(false))
 }
 
@@ -233,27 +237,26 @@ pub async fn verify_user_totp_or_recovery(
 ) -> Result<Option<MfaVerificationMethod>, DbError> {
     if let Some(code) = totp_code.map(str::trim).filter(|s| !s.is_empty()) {
         let mut tx = pool.begin().await?;
-        let row = sqlx::query(
+        let row = sqlx::query!(
             r#"
             SELECT secret_ciphertext, secret_nonce, is_enabled, last_used_step
             FROM user_mfa_totp
             WHERE user_id = $1
             FOR UPDATE
             "#,
+            user_id,
         )
-        .bind(user_id)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let enabled: bool = row.try_get("is_enabled")?;
-        if !enabled {
+        if !row.is_enabled {
             return Ok(None);
         }
-        let ct: Vec<u8> = row.try_get("secret_ciphertext")?;
-        let nonce: Vec<u8> = row.try_get("secret_nonce")?;
-        let last_step: Option<i64> = row.try_get("last_used_step")?;
+        let ct = row.secret_ciphertext;
+        let nonce = row.secret_nonce;
+        let last_step = row.last_used_step;
 
         let secret = decrypt_mfa_material(master_key, &ct, &nonce)
             .map_err(|e| DbError::Validation(e.to_string()))?;
@@ -270,11 +273,11 @@ pub async fn verify_user_totp_or_recovery(
             }
         }
 
-        sqlx::query(
+        sqlx::query!(
             "UPDATE user_mfa_totp SET last_used_step = $2, updated_at = NOW() WHERE user_id = $1",
+            user_id,
+            step,
         )
-        .bind(user_id)
-        .bind(step)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -284,35 +287,35 @@ pub async fn verify_user_totp_or_recovery(
     if let Some(rec) = recovery_code.map(str::trim).filter(|s| !s.is_empty()) {
         let code_hash = hash_recovery_code(rec);
         let mut tx = pool.begin().await?;
-        let row = sqlx::query(
+        let row = sqlx::query!(
             r#"
             SELECT id, code_ciphertext, code_nonce
             FROM user_mfa_recovery_codes
             WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
             FOR UPDATE
             "#,
+            user_id,
+            &code_hash,
         )
-        .bind(user_id)
-        .bind(&code_hash)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let rec_id: Uuid = row.try_get("id")?;
-        let ct: Vec<u8> = row.try_get("code_ciphertext")?;
-        let nonce: Vec<u8> = row.try_get("code_nonce")?;
+        let rec_id = row.id;
+        let ct = row.code_ciphertext;
+        let nonce = row.code_nonce;
         let decrypted = decrypt_mfa_material(master_key, &ct, &nonce)
             .map_err(|e| DbError::Validation(e.to_string()))?;
         if hash_recovery_code(decrypted.expose_secret()) != code_hash {
             return Ok(None);
         }
 
-        sqlx::query(
+        sqlx::query!(
             "UPDATE user_mfa_recovery_codes SET used_at = $2 WHERE id = $1 AND used_at IS NULL",
+            rec_id,
+            now,
         )
-        .bind(rec_id)
-        .bind(now)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -329,36 +332,38 @@ pub async fn disable_totp_and_revoke_sessions(
     user_id: Uuid,
 ) -> Result<u64, DbError> {
     let mut tx = pool.begin().await?;
-    sqlx::query(
+    sqlx::query!(
         "UPDATE user_mfa_totp SET is_enabled = FALSE, updated_at = NOW() WHERE user_id = $1",
+        user_id,
     )
-    .bind(user_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM user_mfa_recovery_codes WHERE user_id = $1")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
-    let revoked = sqlx::query(
+    sqlx::query!(
+        "DELETE FROM user_mfa_recovery_codes WHERE user_id = $1",
+        user_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+    let revoked = sqlx::query!(
         r#"
         UPDATE auth_sessions
         SET revoked_at = NOW(), revoke_reason = 'totp_disabled'
         WHERE user_id = $1 AND revoked_at IS NULL
         "#,
+        user_id,
     )
-    .bind(user_id)
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    sqlx::query(
+    sqlx::query!(
         r#"
         UPDATE refresh_tokens rt
         SET revoked_at = NOW()
         FROM auth_sessions s
         WHERE rt.session_id = s.id AND s.user_id = $1 AND rt.revoked_at IS NULL
         "#,
+        user_id,
     )
-    .bind(user_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -379,7 +384,13 @@ pub async fn create_oidc_provider(
     let (ct, nonce) = encrypt_mfa_material(master_key, input.verification_key.trim())
         .map_err(|e| DbError::Validation(e.to_string()))?;
 
-    let row = sqlx::query(
+    let hosted_domain = input
+        .hosted_domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let row = sqlx::query_as!(
+        OidcProviderRecord,
         r#"
         INSERT INTO oidc_providers (
             provider_slug, display_name, issuer, client_id, hosted_domain,
@@ -388,34 +399,25 @@ pub async fn create_oidc_provider(
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
         RETURNING id, provider_slug, display_name, issuer, client_id, hosted_domain, signing_alg, is_active, created_at
         "#,
+        &slug,
+        input.display_name.trim(),
+        input.issuer.trim(),
+        input.client_id.trim(),
+        hosted_domain,
+        input.signing_alg.as_str(),
+        &ct,
+        &nonce,
     )
-    .bind(&slug)
-    .bind(input.display_name.trim())
-    .bind(input.issuer.trim())
-    .bind(input.client_id.trim())
-    .bind(input.hosted_domain.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-    .bind(input.signing_alg.as_str())
-    .bind(&ct)
-    .bind(&nonce)
     .fetch_one(pool)
     .await
     .map_err(map_pg_err)?;
 
-    Ok(OidcProviderRecord {
-        id: row.try_get("id")?,
-        provider_slug: row.try_get("provider_slug")?,
-        display_name: row.try_get("display_name")?,
-        issuer: row.try_get("issuer")?,
-        client_id: row.try_get("client_id")?,
-        hosted_domain: row.try_get("hosted_domain")?,
-        signing_alg: row.try_get("signing_alg")?,
-        is_active: row.try_get("is_active")?,
-        created_at: row.try_get("created_at")?,
-    })
+    Ok(row)
 }
 
 pub async fn list_oidc_providers(pool: &PgPool) -> Result<Vec<OidcProviderRecord>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as!(
+        OidcProviderRecord,
         r#"
         SELECT id, provider_slug, display_name, issuer, client_id, hosted_domain, signing_alg, is_active, created_at
         FROM oidc_providers
@@ -425,62 +427,44 @@ pub async fn list_oidc_providers(pool: &PgPool) -> Result<Vec<OidcProviderRecord
     .fetch_all(pool)
     .await?;
 
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        out.push(OidcProviderRecord {
-            id: row.try_get("id")?,
-            provider_slug: row.try_get("provider_slug")?,
-            display_name: row.try_get("display_name")?,
-            issuer: row.try_get("issuer")?,
-            client_id: row.try_get("client_id")?,
-            hosted_domain: row.try_get("hosted_domain")?,
-            signing_alg: row.try_get("signing_alg")?,
-            is_active: row.try_get("is_active")?,
-            created_at: row.try_get("created_at")?,
-        });
-    }
-    Ok(out)
+    Ok(rows)
 }
 
 pub async fn add_oidc_role_mapping(
     pool: &PgPool,
     input: CreateOidcRoleMappingInput,
 ) -> Result<OidcRoleMappingRecord, DbError> {
-    let provider_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM oidc_providers WHERE provider_slug = $1")
-            .bind(input.provider_slug.trim().to_ascii_lowercase())
-            .fetch_optional(pool)
-            .await?;
+    let provider_slug = input.provider_slug.trim().to_ascii_lowercase();
+    let provider_id: Option<Uuid> = sqlx::query_scalar!(
+        "SELECT id FROM oidc_providers WHERE provider_slug = $1",
+        provider_slug,
+    )
+    .fetch_optional(pool)
+    .await?;
     let Some(provider_id) = provider_id else {
         return Err(DbError::Validation("oidc provider not found".into()));
     };
 
-    let row = sqlx::query(
+    let match_value = input.match_value.trim().to_ascii_lowercase();
+    let row = sqlx::query_as!(
+        OidcRoleMappingRecord,
         r#"
         INSERT INTO oidc_role_mappings (provider_id, match_type, match_value, role_slug, branch_id, all_branches)
         VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING id, provider_id, match_type, match_value, role_slug, branch_id, all_branches
         "#,
+        provider_id,
+        input.match_type.as_str(),
+        match_value,
+        input.role_slug.trim(),
+        input.branch_id,
+        input.all_branches,
     )
-    .bind(provider_id)
-    .bind(input.match_type.as_str())
-    .bind(input.match_value.trim().to_ascii_lowercase())
-    .bind(input.role_slug.trim())
-    .bind(input.branch_id)
-    .bind(input.all_branches)
     .fetch_one(pool)
     .await
     .map_err(map_pg_err)?;
 
-    Ok(OidcRoleMappingRecord {
-        id: row.try_get("id")?,
-        provider_id: row.try_get("provider_id")?,
-        match_type: row.try_get("match_type")?,
-        match_value: row.try_get("match_value")?,
-        role_slug: row.try_get("role_slug")?,
-        branch_id: row.try_get("branch_id")?,
-        all_branches: row.try_get("all_branches")?,
-    })
+    Ok(row)
 }
 
 pub async fn authenticate_oidc_user(
@@ -491,27 +475,27 @@ pub async fn authenticate_oidc_user(
     now: DateTime<Utc>,
 ) -> Result<OidcLoginOutcome, DbError> {
     let slug = provider_slug.trim().to_ascii_lowercase();
-    let provider_row = sqlx::query(
+    let provider_row = sqlx::query!(
         r#"
         SELECT id, issuer, client_id, hosted_domain, signing_alg, verification_key_ciphertext, verification_key_nonce
         FROM oidc_providers
         WHERE provider_slug = $1 AND is_active = TRUE
         "#,
+        &slug,
     )
-    .bind(&slug)
     .fetch_optional(pool)
     .await?;
     let Some(provider_row) = provider_row else {
         return Err(DbError::Validation("active oidc provider not found".into()));
     };
 
-    let provider_id: Uuid = provider_row.try_get("id")?;
-    let issuer: String = provider_row.try_get("issuer")?;
-    let client_id: String = provider_row.try_get("client_id")?;
-    let hosted_domain: Option<String> = provider_row.try_get("hosted_domain")?;
-    let signing_alg_raw: String = provider_row.try_get("signing_alg")?;
-    let key_ct: Vec<u8> = provider_row.try_get("verification_key_ciphertext")?;
-    let key_nonce: Vec<u8> = provider_row.try_get("verification_key_nonce")?;
+    let provider_id = provider_row.id;
+    let issuer = provider_row.issuer;
+    let client_id = provider_row.client_id;
+    let hosted_domain = provider_row.hosted_domain;
+    let signing_alg_raw = provider_row.signing_alg;
+    let key_ct = provider_row.verification_key_ciphertext;
+    let key_nonce = provider_row.verification_key_nonce;
 
     let signing_alg =
         OidcSigningAlg::parse(&signing_alg_raw).map_err(|e| DbError::Validation(e.to_string()))?;
@@ -531,21 +515,20 @@ pub async fn authenticate_oidc_user(
     )
     .map_err(|e| DbError::Validation(e.to_string()))?;
 
-    let mapping_rows = sqlx::query(
+    let mapping_rows = sqlx::query!(
         r#"
         SELECT match_type, match_value, role_slug, branch_id, all_branches
         FROM oidc_role_mappings
         WHERE provider_id = $1
         "#,
+        provider_id,
     )
-    .bind(provider_id)
     .fetch_all(pool)
     .await?;
 
     let mut rules = Vec::with_capacity(mapping_rows.len());
     for r in mapping_rows {
-        let mt: String = r.try_get("match_type")?;
-        let match_type = match mt.as_str() {
+        let match_type = match r.match_type.as_str() {
             "email" => OidcMatchType::Email,
             "group" => OidcMatchType::Group,
             "domain" => OidcMatchType::Domain,
@@ -557,10 +540,10 @@ pub async fn authenticate_oidc_user(
         };
         rules.push(OidcRoleMappingRule {
             match_type,
-            match_value: r.try_get("match_value")?,
-            role_slug: r.try_get("role_slug")?,
-            branch_id: r.try_get("branch_id")?,
-            all_branches: r.try_get("all_branches")?,
+            match_value: r.match_value,
+            role_slug: r.role_slug,
+            branch_id: r.branch_id,
+            all_branches: r.all_branches,
         });
     }
 
@@ -579,9 +562,9 @@ pub async fn authenticate_oidc_user(
     let mut tx = pool.begin().await?;
 
     // Resolve existing user by OIDC subject or email; otherwise JIT-provision
-    let existing_user: Option<(Uuid, String, bool)> = sqlx::query(
+    let existing_user = sqlx::query!(
         r#"
-        SELECT u.id, u.username, u.is_active
+        SELECT u.id AS "id!", u.username AS "username!", u.is_active AS "is_active!"
         FROM user_oidc_identities oi
         JOIN users u ON u.id = oi.user_id
         WHERE oi.provider_id = $1 AND oi.oidc_subject = $2
@@ -591,31 +574,25 @@ pub async fn authenticate_oidc_user(
         WHERE LOWER(u.email) = $3
         LIMIT 1
         "#,
+        provider_id,
+        &claims.sub,
+        &email_lower,
     )
-    .bind(provider_id)
-    .bind(&claims.sub)
-    .bind(&email_lower)
     .fetch_optional(&mut *tx)
-    .await?
-    .map(|r| {
-        Ok::<_, sqlx::Error>((
-            r.try_get("id")?,
-            r.try_get("username")?,
-            r.try_get("is_active")?,
-        ))
-    })
-    .transpose()?;
+    .await?;
 
-    let (user_id, username) = if let Some((uid, uname, is_active)) = existing_user {
-        if !is_active {
+    let (user_id, username) = if let Some(u) = existing_user {
+        if !u.is_active {
             return Err(DbError::Validation("user account is deactivated".into()));
         }
-        sqlx::query("UPDATE users SET all_branches = $2, updated_at = NOW() WHERE id = $1")
-            .bind(uid)
-            .bind(resolved.all_branches)
-            .execute(&mut *tx)
-            .await?;
-        (uid, uname)
+        sqlx::query!(
+            "UPDATE users SET all_branches = $2, updated_at = NOW() WHERE id = $1",
+            u.id,
+            resolved.all_branches,
+        )
+        .execute(&mut *tx)
+        .await?;
+        (u.id, u.username)
     } else {
         let base_uname = email_lower
             .split('@')
@@ -635,18 +612,18 @@ pub async fn authenticate_oidc_user(
         );
         let random_pw = generate_refresh_token();
         let pw_hash = hash_password(&random_pw).map_err(|e| DbError::Validation(e.to_string()))?;
-        let uid: Uuid = sqlx::query_scalar(
+        let uid: Uuid = sqlx::query_scalar!(
             r#"
             INSERT INTO users (username, email, password_hash, full_name, is_active, all_branches)
             VALUES ($1, $2, $3, $4, TRUE, $5)
             RETURNING id
             "#,
+            &username,
+            &email_lower,
+            &pw_hash,
+            &display_name,
+            resolved.all_branches,
         )
-        .bind(&username)
-        .bind(&email_lower)
-        .bind(&pw_hash)
-        .bind(&display_name)
-        .bind(resolved.all_branches)
         .fetch_one(&mut *tx)
         .await
         .map_err(map_pg_err)?;
@@ -654,62 +631,59 @@ pub async fn authenticate_oidc_user(
     };
 
     // Upsert OIDC identity binding
-    sqlx::query(
+    sqlx::query!(
         r#"
         INSERT INTO user_oidc_identities (user_id, provider_id, oidc_subject, email, last_login_at)
         VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (provider_id, oidc_subject) DO UPDATE
         SET email = EXCLUDED.email, last_login_at = EXCLUDED.last_login_at
         "#,
+        user_id,
+        provider_id,
+        &claims.sub,
+        &email_lower,
+        now,
     )
-    .bind(user_id)
-    .bind(provider_id)
-    .bind(&claims.sub)
-    .bind(&email_lower)
-    .bind(now)
     .execute(&mut *tx)
     .await
     .map_err(map_pg_err)?;
 
     // Synchronize RBAC roles from OIDC mapping
-    sqlx::query("DELETE FROM user_roles WHERE user_id = $1")
-        .bind(user_id)
+    sqlx::query!("DELETE FROM user_roles WHERE user_id = $1", user_id)
         .execute(&mut *tx)
         .await?;
     for role_slug in &resolved.role_slugs {
-        let role_id: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE slug = $1")
-            .bind(role_slug)
+        let role_id: Uuid = sqlx::query_scalar!("SELECT id FROM roles WHERE slug = $1", role_slug)
             .fetch_one(&mut *tx)
             .await
             .map_err(map_pg_err)?;
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            user_id,
+            role_id,
         )
-        .bind(user_id)
-        .bind(role_id)
         .execute(&mut *tx)
         .await?;
     }
 
     // Synchronize branch assignments
-    sqlx::query("DELETE FROM user_branches WHERE user_id = $1")
-        .bind(user_id)
+    sqlx::query!("DELETE FROM user_branches WHERE user_id = $1", user_id)
         .execute(&mut *tx)
         .await?;
     for bid in &resolved.branch_ids {
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO user_branches (user_id, branch_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            user_id,
+            bid,
         )
-        .bind(user_id)
-        .bind(bid)
         .execute(&mut *tx)
         .await?;
     }
 
-    let totp_enabled: bool = sqlx::query_scalar(
-        "SELECT COALESCE((SELECT is_enabled FROM user_mfa_totp WHERE user_id = $1), FALSE)",
+    let totp_enabled: bool = sqlx::query_scalar!(
+        r#"SELECT COALESCE((SELECT is_enabled FROM user_mfa_totp WHERE user_id = $1), FALSE) AS "enabled!""#,
+        user_id,
     )
-    .bind(user_id)
     .fetch_one(&mut *tx)
     .await?;
 

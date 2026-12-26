@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            e.id AS legal_entity_id,\n            e.code AS entity_code,\n            e.name AS entity_name,\n            e.npwp,\n            COUNT(i.id)::bigint AS \"invoice_count!\",\n            COALESCE(SUM(i.subtotal_amount), 0) AS \"subtotal_amount!\",\n            COALESCE(SUM(GREATEST(i.total_amount - i.subtotal_amount + i.discount_amount, 0)), 0) AS \"tax_amount!\",\n            COALESCE(SUM(i.total_amount), 0) AS \"total_amount!\"\n        FROM legal_entities e\n        LEFT JOIN invoices i ON i.legal_entity_id = e.id AND i.status <> 'void'\n        WHERE e.id = $1\n        GROUP BY e.id, e.code, e.name, e.npwp\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "legal_entity_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "entity_code",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "entity_name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "npwp",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "invoice_count!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "subtotal_amount!",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 6,
+        "name": "tax_amount!",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 7,
+        "name": "total_amount!",
+        "type_info": "Numeric"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b5e3d1dbc0d75d1edc10354aab9a54d3db0d7ace1130093a312e3afddea9a710"
+}

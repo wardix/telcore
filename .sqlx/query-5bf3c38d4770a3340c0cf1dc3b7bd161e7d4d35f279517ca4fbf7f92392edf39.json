@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, issuer, client_id, hosted_domain, signing_alg, verification_key_ciphertext, verification_key_nonce\n        FROM oidc_providers\n        WHERE provider_slug = $1 AND is_active = TRUE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "issuer",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "client_id",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "hosted_domain",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "signing_alg",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "verification_key_ciphertext",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 6,
+        "name": "verification_key_nonce",
+        "type_info": "Bytea"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5bf3c38d4770a3340c0cf1dc3b7bd161e7d4d35f279517ca4fbf7f92392edf39"
+}

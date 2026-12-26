@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO approval_requests (\n            legal_entity_id, workflow_id, resource_type, resource_id,\n            metric_value, current_step, total_steps, status, requested_by\n        )\n        VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8)\n        RETURNING id, legal_entity_id, workflow_id, resource_type, resource_id,\n                  metric_value, current_step, total_steps, status, created_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "legal_entity_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "workflow_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "resource_type",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "resource_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "metric_value",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 6,
+        "name": "current_step",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "total_steps",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Varchar",
+        "Uuid",
+        "Numeric",
+        "Int4",
+        "Varchar",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1f2d1154086386bb42e9d007e12aba700e2d736ac7809c831e0eb2d2d251a91c"
+}

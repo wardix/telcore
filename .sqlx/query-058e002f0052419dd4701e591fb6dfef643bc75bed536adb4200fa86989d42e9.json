@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE user_mfa_totp\n        SET is_enabled = TRUE, verified_at = $2, last_used_step = $3, updated_at = NOW()\n        WHERE user_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "058e002f0052419dd4701e591fb6dfef643bc75bed536adb4200fa86989d42e9"
+}

@@ -1,0 +1,63 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO oidc_role_mappings (provider_id, match_type, match_value, role_slug, branch_id, all_branches)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        RETURNING id, provider_id, match_type, match_value, role_slug, branch_id, all_branches\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "provider_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "match_type",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "match_value",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "role_slug",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "branch_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 6,
+        "name": "all_branches",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "20d662a23135e58a6154b6c09d6221b5912c45eba8258309be1310d8806a24e8"
+}

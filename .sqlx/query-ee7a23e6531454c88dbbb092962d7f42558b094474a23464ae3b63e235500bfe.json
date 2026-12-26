@@ -1,0 +1,94 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT a.id, a.warehouse_id, a.item_id, i.sku AS item_sku, i.name AS item_name,\n               w.code AS warehouse_code, a.current_qty, a.min_stock_qty,\n               a.shortage_qty, a.suggested_reorder_qty, a.status,\n               a.outbox_subject, a.created_at\n        FROM inventory_reorder_alerts a\n        JOIN inventory_items i ON i.id = a.item_id\n        JOIN inventory_warehouses w ON w.id = a.warehouse_id\n        WHERE ($1::text IS NULL OR a.status = $1)\n        ORDER BY a.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "warehouse_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "item_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "item_sku",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "item_name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "warehouse_code",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 6,
+        "name": "current_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 7,
+        "name": "min_stock_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 8,
+        "name": "shortage_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 9,
+        "name": "suggested_reorder_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 10,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 11,
+        "name": "outbox_subject",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ee7a23e6531454c88dbbb092962d7f42558b094474a23464ae3b63e235500bfe"
+}

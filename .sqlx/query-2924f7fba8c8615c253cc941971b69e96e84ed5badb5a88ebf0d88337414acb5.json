@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT match_type, match_value, role_slug, branch_id, all_branches\n        FROM oidc_role_mappings\n        WHERE provider_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "match_type",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 1,
+        "name": "match_value",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "role_slug",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "branch_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "all_branches",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "2924f7fba8c8615c253cc941971b69e96e84ed5badb5a88ebf0d88337414acb5"
+}

@@ -1,0 +1,70 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id, r.serialized_device_id, r.status,\n               d.item_id, d.current_warehouse_id, d.warranty_start_date,\n               d.warranty_end_date, d.manufacturer_name, d.distributor_name\n        FROM rma_tickets r\n        JOIN serialized_devices d ON d.id = r.serialized_device_id\n        WHERE r.id = $1\n        FOR UPDATE OF r\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "serialized_device_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "item_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "current_warehouse_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "warranty_start_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 6,
+        "name": "warranty_end_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 7,
+        "name": "manufacturer_name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 8,
+        "name": "distributor_name",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "098e04a897325018368d55e648053228e862eb407a7347751fe157aded2f5707"
+}

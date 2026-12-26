@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.warehouse_id,\n               p.item_id,\n               p.min_stock_qty,\n               p.reorder_qty,\n               w.code AS warehouse_code,\n               i.sku AS item_sku,\n               i.name AS item_name,\n               i.item_kind,\n               COALESCE(b.quantity_on_hand, 0::numeric(18,4)) AS \"balance_qty!\",\n               (\n                   SELECT COUNT(*)::numeric(18,4)\n                   FROM serialized_devices sd\n                   WHERE sd.item_id = p.item_id\n                     AND sd.current_warehouse_id = p.warehouse_id\n                     AND sd.status = 'in_warehouse'\n               ) AS \"serialized_qty!\"\n        FROM inventory_reorder_policies p\n        JOIN inventory_warehouses w ON w.id = p.warehouse_id\n        JOIN inventory_items i ON i.id = p.item_id\n        LEFT JOIN inventory_balances b\n            ON b.warehouse_id = p.warehouse_id AND b.item_id = p.item_id\n        WHERE p.is_active = TRUE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "warehouse_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "item_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "min_stock_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 3,
+        "name": "reorder_qty",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 4,
+        "name": "warehouse_code",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "item_sku",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 6,
+        "name": "item_name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 7,
+        "name": "item_kind",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 8,
+        "name": "balance_qty!",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 9,
+        "name": "serialized_qty!",
+        "type_info": "Numeric"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "49d9d28a7d5d4c5666d871d232e5becb60117df7f309ac1938b305133cf510f1"
+}

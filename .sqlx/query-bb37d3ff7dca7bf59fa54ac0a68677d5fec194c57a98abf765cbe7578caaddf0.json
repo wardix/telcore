@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO user_mfa_totp (user_id, secret_ciphertext, secret_nonce, is_enabled, enrolled_at, verified_at, last_used_step, updated_at)\n        VALUES ($1, $2, $3, FALSE, NOW(), NULL, NULL, NOW())\n        ON CONFLICT (user_id) DO UPDATE\n        SET secret_ciphertext = EXCLUDED.secret_ciphertext,\n            secret_nonce = EXCLUDED.secret_nonce,\n            is_enabled = FALSE,\n            enrolled_at = NOW(),\n            verified_at = NULL,\n            last_used_step = NULL,\n            updated_at = NOW()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb37d3ff7dca7bf59fa54ac0a68677d5fec194c57a98abf765cbe7578caaddf0"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO user_oidc_identities (user_id, provider_id, oidc_subject, email, last_login_at)\n        VALUES ($1, $2, $3, $4, $5)\n        ON CONFLICT (provider_id, oidc_subject) DO UPDATE\n        SET email = EXCLUDED.email, last_login_at = EXCLUDED.last_login_at\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Varchar",
+        "Varchar",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4018042a5733e421f4513354dd744aef2e5649bedb088b3e73c088f9f82e7c0b"
+}

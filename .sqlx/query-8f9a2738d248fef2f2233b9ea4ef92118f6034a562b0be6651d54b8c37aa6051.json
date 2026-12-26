@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE user_mfa_totp SET is_enabled = FALSE, updated_at = NOW() WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f9a2738d248fef2f2233b9ea4ef92118f6034a562b0be6651d54b8c37aa6051"
+}

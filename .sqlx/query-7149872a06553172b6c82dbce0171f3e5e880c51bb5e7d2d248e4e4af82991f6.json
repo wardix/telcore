@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, warranty_end_date, distributor_name FROM serialized_devices WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "warranty_end_date",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 2,
+        "name": "distributor_name",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7149872a06553172b6c82dbce0171f3e5e880c51bb5e7d2d248e4e4af82991f6"
+}

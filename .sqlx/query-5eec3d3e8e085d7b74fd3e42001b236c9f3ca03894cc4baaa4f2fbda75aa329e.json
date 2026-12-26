@@ -1,0 +1,82 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO legal_entities (code, name, entity_kind, parent_entity_id, npwp, tax_address, invoice_prefix)\n        VALUES ($1, $2, $3, $4, $5, $6, $7)\n        RETURNING id, code, name, entity_kind, parent_entity_id, npwp, tax_address, invoice_prefix, is_active, created_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "code",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "entity_kind",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "parent_entity_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "npwp",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 6,
+        "name": "tax_address",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "invoice_prefix",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 8,
+        "name": "is_active",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Uuid",
+        "Varchar",
+        "Text",
+        "Varchar"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5eec3d3e8e085d7b74fd3e42001b236c9f3ca03894cc4baaa4f2fbda75aa329e"
+}

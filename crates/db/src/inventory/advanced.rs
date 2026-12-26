@@ -1,7 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use telcore_core::{
     build_stock_opname_adjustment_journal, compute_stock_opname_variance,
     compute_vendor_lead_time_days, evaluate_reorder_point, evaluate_three_way_match,
@@ -184,38 +184,38 @@ pub async fn submit_vendor_bill_and_three_way_match(
         return Err(DbError::Validation("bill_number wajib diisi".to_string()));
     }
 
-    let po_row = sqlx::query(
+    let po_row = sqlx::query!(
         r#"
         SELECT id, vendor_name, item_id, ordered_qty, unit_cost, created_at
         FROM purchase_orders
         WHERE id = $1
         "#,
+        input.purchase_order_id,
     )
-    .bind(input.purchase_order_id)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| DbError::Validation("purchase_order tidak ditemukan".to_string()))?;
 
-    let vendor_name: String = po_row.get("vendor_name");
-    let item_id: Uuid = po_row.get("item_id");
-    let po_ordered_qty: Decimal = po_row.get("ordered_qty");
-    let po_unit_cost: Decimal = po_row.get("unit_cost");
-    let po_created_at: DateTime<Utc> = po_row.get("created_at");
+    let vendor_name = po_row.vendor_name;
+    let item_id = po_row.item_id;
+    let po_ordered_qty = po_row.ordered_qty;
+    let po_unit_cost = po_row.unit_cost;
+    let po_created_at = po_row.created_at;
 
-    let gr_agg = sqlx::query(
+    let gr_agg = sqlx::query!(
         r#"
-        SELECT COALESCE(SUM(received_qty), 0::numeric(18,4)) AS total_received,
+        SELECT COALESCE(SUM(received_qty), 0::numeric(18,4)) AS "total_received!",
                MAX(created_at) AS latest_gr_at
         FROM goods_receipts
         WHERE purchase_order_id = $1
         "#,
+        input.purchase_order_id,
     )
-    .bind(input.purchase_order_id)
     .fetch_one(pool)
     .await?;
 
-    let gr_received_qty: Decimal = gr_agg.get("total_received");
-    let latest_gr_at: Option<DateTime<Utc>> = gr_agg.get("latest_gr_at");
+    let gr_received_qty = gr_agg.total_received;
+    let latest_gr_at = gr_agg.latest_gr_at;
 
     let tolerance = input.price_tolerance_percent.unwrap_or(Decimal::ZERO);
     let match_res = evaluate_three_way_match(
@@ -233,7 +233,7 @@ pub async fn submit_vendor_bill_and_three_way_match(
         .map_err(|e| DbError::Validation(e.to_string()))?;
 
     let mut tx = pool.begin().await?;
-    let row = sqlx::query(
+    let row = sqlx::query!(
         r#"
         INSERT INTO vendor_bills (
             bill_number, purchase_order_id, vendor_name,
@@ -250,22 +250,22 @@ pub async fn submit_vendor_bill_and_three_way_match(
                   match_status, discrepancy_reasons, reviewed_by, reviewed_at,
                   review_notes, created_at
         "#,
+        bill_no,
+        input.purchase_order_id,
+        &vendor_name,
+        po_ordered_qty,
+        gr_received_qty,
+        input.billed_qty,
+        po_unit_cost,
+        input.billed_unit_cost,
+        match_res.qty_variance,
+        match_res.unit_price_variance,
+        match_res.total_variance,
+        billed_total,
+        match_res.status.as_str(),
+        reasons_json,
+        input.submitted_by,
     )
-    .bind(bill_no)
-    .bind(input.purchase_order_id)
-    .bind(&vendor_name)
-    .bind(po_ordered_qty)
-    .bind(gr_received_qty)
-    .bind(input.billed_qty)
-    .bind(po_unit_cost)
-    .bind(input.billed_unit_cost)
-    .bind(match_res.qty_variance)
-    .bind(match_res.unit_price_variance)
-    .bind(match_res.total_variance)
-    .bind(billed_total)
-    .bind(match_res.status.as_str())
-    .bind(reasons_json)
-    .bind(input.submitted_by)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -273,23 +273,45 @@ pub async fn submit_vendor_bill_and_three_way_match(
         .map(|gr_at| compute_vendor_lead_time_days(po_created_at, gr_at))
         .unwrap_or(0);
 
-    sqlx::query(
+    sqlx::query!(
         r#"
         INSERT INTO vendor_price_history (vendor_name, item_id, purchase_order_id, unit_cost, lead_time_days)
         VALUES ($1, $2, $3, $4, $5)
         "#,
+        &vendor_name,
+        item_id,
+        input.purchase_order_id,
+        input.billed_unit_cost,
+        lead_time_days,
     )
-    .bind(&vendor_name)
-    .bind(item_id)
-    .bind(input.purchase_order_id)
-    .bind(input.billed_unit_cost)
-    .bind(lead_time_days)
     .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    Ok(row_to_vendor_bill(row))
+    let discrepancy_reasons: Vec<String> =
+        serde_json::from_value(row.discrepancy_reasons).unwrap_or_default();
+    Ok(VendorBillRecord {
+        id: row.id,
+        bill_number: row.bill_number,
+        purchase_order_id: row.purchase_order_id,
+        vendor_name: row.vendor_name,
+        po_ordered_qty: row.po_ordered_qty,
+        gr_received_qty: row.gr_received_qty,
+        billed_qty: row.billed_qty,
+        po_unit_cost: row.po_unit_cost,
+        billed_unit_cost: row.billed_unit_cost,
+        qty_variance: row.qty_variance,
+        unit_price_variance: row.unit_price_variance,
+        total_variance: row.total_variance,
+        billed_total: row.billed_total,
+        match_status: row.match_status,
+        discrepancy_reasons,
+        reviewed_by: row.reviewed_by,
+        reviewed_at: row.reviewed_at,
+        review_notes: row.review_notes,
+        created_at: row.created_at,
+    })
 }
 
 /// Approves or rejects a Vendor Bill (typically one flagged `needs_review` by 3-way matching).
@@ -306,7 +328,7 @@ pub async fn review_vendor_bill(
         "rejected"
     };
 
-    let row = sqlx::query(
+    let row = sqlx::query!(
         r#"
         UPDATE vendor_bills
         SET match_status = $2,
@@ -322,42 +344,38 @@ pub async fn review_vendor_bill(
                   match_status, discrepancy_reasons, reviewed_by, reviewed_at,
                   review_notes, created_at
         "#,
+        bill_id,
+        target_status,
+        reviewer_id,
+        review_notes,
     )
-    .bind(bill_id)
-    .bind(target_status)
-    .bind(reviewer_id)
-    .bind(review_notes)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| DbError::Validation("vendor_bill tidak ditemukan".to_string()))?;
 
-    Ok(row_to_vendor_bill(row))
-}
-
-fn row_to_vendor_bill(r: sqlx::postgres::PgRow) -> VendorBillRecord {
-    let reasons_val: serde_json::Value = r.get("discrepancy_reasons");
-    let discrepancy_reasons: Vec<String> = serde_json::from_value(reasons_val).unwrap_or_default();
-    VendorBillRecord {
-        id: r.get("id"),
-        bill_number: r.get("bill_number"),
-        purchase_order_id: r.get("purchase_order_id"),
-        vendor_name: r.get("vendor_name"),
-        po_ordered_qty: r.get("po_ordered_qty"),
-        gr_received_qty: r.get("gr_received_qty"),
-        billed_qty: r.get("billed_qty"),
-        po_unit_cost: r.get("po_unit_cost"),
-        billed_unit_cost: r.get("billed_unit_cost"),
-        qty_variance: r.get("qty_variance"),
-        unit_price_variance: r.get("unit_price_variance"),
-        total_variance: r.get("total_variance"),
-        billed_total: r.get("billed_total"),
-        match_status: r.get("match_status"),
+    let discrepancy_reasons: Vec<String> =
+        serde_json::from_value(row.discrepancy_reasons).unwrap_or_default();
+    Ok(VendorBillRecord {
+        id: row.id,
+        bill_number: row.bill_number,
+        purchase_order_id: row.purchase_order_id,
+        vendor_name: row.vendor_name,
+        po_ordered_qty: row.po_ordered_qty,
+        gr_received_qty: row.gr_received_qty,
+        billed_qty: row.billed_qty,
+        po_unit_cost: row.po_unit_cost,
+        billed_unit_cost: row.billed_unit_cost,
+        qty_variance: row.qty_variance,
+        unit_price_variance: row.unit_price_variance,
+        total_variance: row.total_variance,
+        billed_total: row.billed_total,
+        match_status: row.match_status,
         discrepancy_reasons,
-        reviewed_by: r.get("reviewed_by"),
-        reviewed_at: r.get("reviewed_at"),
-        review_notes: r.get("review_notes"),
-        created_at: r.get("created_at"),
-    }
+        reviewed_by: row.reviewed_by,
+        reviewed_at: row.reviewed_at,
+        review_notes: row.review_notes,
+        created_at: row.created_at,
+    })
 }
 
 /// Lists vendor price & lead time history, optionally filtered by `item_id` or `vendor_name`.
@@ -366,7 +384,8 @@ pub async fn list_vendor_price_history(
     item_id: Option<Uuid>,
     vendor_name: Option<&str>,
 ) -> Result<Vec<VendorPriceHistoryRecord>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as!(
+        VendorPriceHistoryRecord,
         r#"
         SELECT id, vendor_name, item_id, purchase_order_id, unit_cost, lead_time_days, recorded_at
         FROM vendor_price_history
@@ -374,24 +393,13 @@ pub async fn list_vendor_price_history(
           AND ($2::text IS NULL OR LOWER(vendor_name) = LOWER($2))
         ORDER BY recorded_at DESC
         "#,
+        item_id,
+        vendor_name,
     )
-    .bind(item_id)
-    .bind(vendor_name)
     .fetch_all(pool)
     .await?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| VendorPriceHistoryRecord {
-            id: r.get("id"),
-            vendor_name: r.get("vendor_name"),
-            item_id: r.get("item_id"),
-            purchase_order_id: r.get("purchase_order_id"),
-            unit_cost: r.get("unit_cost"),
-            lead_time_days: r.get("lead_time_days"),
-            recorded_at: r.get("recorded_at"),
-        })
-        .collect())
+    Ok(rows)
 }
 
 /// Registers manufacturer warranty metadata for a serialized device (per SN).
@@ -406,7 +414,7 @@ pub async fn register_device_warranty(
         ));
     }
 
-    let row = sqlx::query(
+    let row = sqlx::query!(
         r#"
         UPDATE serialized_devices
         SET warranty_start_date = $2,
@@ -418,26 +426,26 @@ pub async fn register_device_warranty(
         RETURNING id, serial_number, warranty_start_date, warranty_end_date,
                   manufacturer_name, distributor_name
         "#,
+        device_id,
+        input.warranty_start_date,
+        input.warranty_end_date,
+        input.manufacturer_name.trim(),
+        input.distributor_name.trim(),
     )
-    .bind(device_id)
-    .bind(input.warranty_start_date)
-    .bind(input.warranty_end_date)
-    .bind(input.manufacturer_name.trim())
-    .bind(input.distributor_name.trim())
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| DbError::Validation("perangkat serialized tidak ditemukan".to_string()))?;
 
-    let end_date: Option<NaiveDate> = row.get("warranty_end_date");
+    let end_date = row.warranty_end_date;
     let warranty_status = evaluate_warranty_status(end_date, Utc::now().date_naive());
 
     Ok(DeviceWarrantyRecord {
-        device_id: row.get("id"),
-        serial_number: row.get("serial_number"),
-        warranty_start_date: row.get("warranty_start_date"),
+        device_id: row.id,
+        serial_number: row.serial_number,
+        warranty_start_date: row.warranty_start_date,
         warranty_end_date: end_date,
-        manufacturer_name: row.get("manufacturer_name"),
-        distributor_name: row.get("distributor_name"),
+        manufacturer_name: row.manufacturer_name,
+        distributor_name: row.distributor_name,
         warranty_status,
     })
 }
@@ -454,16 +462,16 @@ pub async fn create_rma_ticket(
         ));
     }
 
-    let dev_row = sqlx::query(
+    let dev_row = sqlx::query!(
         "SELECT id, warranty_end_date, distributor_name FROM serialized_devices WHERE id = $1",
+        input.serialized_device_id,
     )
-    .bind(input.serialized_device_id)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| DbError::Validation("perangkat serialized tidak ditemukan".to_string()))?;
 
-    let end_date: Option<NaiveDate> = dev_row.get("warranty_end_date");
-    let dev_dist: Option<String> = dev_row.get("distributor_name");
+    let end_date = dev_row.warranty_end_date;
+    let dev_dist = dev_row.distributor_name;
     let distributor = input
         .distributor_name
         .as_deref()
@@ -485,12 +493,15 @@ pub async fn create_rma_ticket(
     );
 
     let mut tx = pool.begin().await?;
-    sqlx::query("UPDATE serialized_devices SET status = 'rma', updated_at = NOW() WHERE id = $1")
-        .bind(input.serialized_device_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query!(
+        "UPDATE serialized_devices SET status = 'rma', updated_at = NOW() WHERE id = $1",
+        input.serialized_device_id,
+    )
+    .execute(&mut *tx)
+    .await?;
 
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        RmaTicketRecord,
         r#"
         INSERT INTO rma_tickets (
             rma_number, serialized_device_id, distributor_name,
@@ -501,19 +512,19 @@ pub async fn create_rma_ticket(
                   fault_description, warranty_status, status,
                   replacement_device_id, replacement_serial_number, notes, created_at
         "#,
+        &rma_number,
+        input.serialized_device_id,
+        &distributor,
+        fault,
+        w_status,
+        input.created_by,
     )
-    .bind(&rma_number)
-    .bind(input.serialized_device_id)
-    .bind(&distributor)
-    .bind(fault)
-    .bind(w_status)
-    .bind(input.created_by)
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    Ok(row_to_rma_ticket(row))
+    Ok(row)
 }
 
 /// Transitions an RMA ticket across its distributor lifecycle.
@@ -528,7 +539,7 @@ pub async fn transition_rma_ticket(
         RmaStatus::parse(&input.to_status).map_err(|e| DbError::Validation(e.to_string()))?;
 
     let mut tx = pool.begin().await?;
-    let current = sqlx::query(
+    let current = sqlx::query!(
         r#"
         SELECT r.id, r.serialized_device_id, r.status,
                d.item_id, d.current_warehouse_id, d.warranty_start_date,
@@ -538,13 +549,13 @@ pub async fn transition_rma_ticket(
         WHERE r.id = $1
         FOR UPDATE OF r
         "#,
+        rma_id,
     )
-    .bind(rma_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| DbError::Validation("tiket RMA tidak ditemukan".to_string()))?;
 
-    let from_str: String = current.get("status");
+    let from_str = current.status;
     let from_status =
         RmaStatus::parse(&from_str).map_err(|e| DbError::Validation(e.to_string()))?;
     validate_rma_transition(from_status, to_status)
@@ -557,14 +568,14 @@ pub async fn transition_rma_ticket(
         if let Some(raw_sn) = input.replacement_serial_number.as_deref() {
             let norm_sn =
                 normalize_serial_number(raw_sn).map_err(|e| DbError::Validation(e.to_string()))?;
-            let item_id: Uuid = current.get("item_id");
-            let wh_id: Option<Uuid> = current.get("current_warehouse_id");
-            let w_start: Option<NaiveDate> = current.get("warranty_start_date");
-            let w_end: Option<NaiveDate> = current.get("warranty_end_date");
-            let mfr: Option<String> = current.get("manufacturer_name");
-            let dist: Option<String> = current.get("distributor_name");
+            let item_id = current.item_id;
+            let wh_id = current.current_warehouse_id;
+            let w_start = current.warranty_start_date;
+            let w_end = current.warranty_end_date;
+            let mfr = current.manufacturer_name;
+            let dist = current.distributor_name;
 
-            let new_dev_id: Uuid = sqlx::query_scalar(
+            let new_dev_id: Uuid = sqlx::query_scalar!(
                 r#"
                 INSERT INTO serialized_devices (
                     item_id, serial_number, status, current_warehouse_id,
@@ -573,14 +584,14 @@ pub async fn transition_rma_ticket(
                 VALUES ($1, $2, 'in_warehouse', $3, $4, $5, $6, $7)
                 RETURNING id
                 "#,
+                item_id,
+                &norm_sn,
+                wh_id,
+                w_start,
+                w_end,
+                mfr,
+                dist,
             )
-            .bind(item_id)
-            .bind(&norm_sn)
-            .bind(wh_id)
-            .bind(w_start)
-            .bind(w_end)
-            .bind(mfr)
-            .bind(dist)
             .fetch_one(&mut *tx)
             .await?;
 
@@ -589,50 +600,35 @@ pub async fn transition_rma_ticket(
         }
     }
 
-    let row = sqlx::query(
+    let row = sqlx::query_as!(
+        RmaTicketRecord,
         r#"
         UPDATE rma_tickets
-        SET status = $2,
+        SET status = $2::text,
             replacement_device_id = COALESCE($3, replacement_device_id),
             replacement_serial_number = COALESCE($4, replacement_serial_number),
             notes = COALESCE($5, notes),
-            shipped_at = CASE WHEN $2 = 'shipped_to_distributor' THEN NOW() ELSE shipped_at END,
-            received_at = CASE WHEN $2 = 'replacement_received' THEN NOW() ELSE received_at END,
-            closed_at = CASE WHEN $2 = 'closed' THEN NOW() ELSE closed_at END,
+            shipped_at = CASE WHEN $2::text = 'shipped_to_distributor' THEN NOW() ELSE shipped_at END,
+            received_at = CASE WHEN $2::text = 'replacement_received' THEN NOW() ELSE received_at END,
+            closed_at = CASE WHEN $2::text = 'closed' THEN NOW() ELSE closed_at END,
             updated_at = NOW()
         WHERE id = $1
         RETURNING id, rma_number, serialized_device_id, distributor_name,
                   fault_description, warranty_status, status,
                   replacement_device_id, replacement_serial_number, notes, created_at
         "#,
+        rma_id,
+        to_status.as_str(),
+        replacement_device_id,
+        normalized_replacement_sn,
+        input.notes.as_deref(),
     )
-    .bind(rma_id)
-    .bind(to_status.as_str())
-    .bind(replacement_device_id)
-    .bind(normalized_replacement_sn)
-    .bind(input.notes.as_deref())
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    Ok(row_to_rma_ticket(row))
-}
-
-fn row_to_rma_ticket(r: sqlx::postgres::PgRow) -> RmaTicketRecord {
-    RmaTicketRecord {
-        id: r.get("id"),
-        rma_number: r.get("rma_number"),
-        serialized_device_id: r.get("serialized_device_id"),
-        distributor_name: r.get("distributor_name"),
-        fault_description: r.get("fault_description"),
-        warranty_status: r.get("warranty_status"),
-        status: r.get("status"),
-        replacement_device_id: r.get("replacement_device_id"),
-        replacement_serial_number: r.get("replacement_serial_number"),
-        notes: r.get("notes"),
-        created_at: r.get("created_at"),
-    }
+    Ok(row)
 }
 
 /// Upserts a minimum stock reorder policy for a `(warehouse_id, item_id)` pair.
@@ -646,7 +642,11 @@ pub async fn upsert_reorder_policy(
         ));
     }
 
-    sqlx::query(
+    let notify_channel = input
+        .notify_channel
+        .as_deref()
+        .unwrap_or("procurement_queue");
+    sqlx::query!(
         r#"
         INSERT INTO inventory_reorder_policies (
             warehouse_id, item_id, min_stock_qty, reorder_qty, notify_channel, is_active, updated_at
@@ -660,16 +660,11 @@ pub async fn upsert_reorder_policy(
             is_active = TRUE,
             updated_at = NOW()
         "#,
-    )
-    .bind(input.warehouse_id)
-    .bind(input.item_id)
-    .bind(input.min_stock_qty)
-    .bind(input.reorder_qty)
-    .bind(
-        input
-            .notify_channel
-            .as_deref()
-            .unwrap_or("procurement_queue"),
+        input.warehouse_id,
+        input.item_id,
+        input.min_stock_qty,
+        input.reorder_qty,
+        notify_channel,
     )
     .execute(pool)
     .await?;
@@ -683,7 +678,7 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
     pool: &PgPool,
     trace_id: &str,
 ) -> Result<Vec<ReorderAlertRecord>, DbError> {
-    let policies = sqlx::query(
+    let policies = sqlx::query!(
         r#"
         SELECT p.warehouse_id,
                p.item_id,
@@ -693,14 +688,14 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
                i.sku AS item_sku,
                i.name AS item_name,
                i.item_kind,
-               COALESCE(b.quantity_on_hand, 0::numeric(18,4)) AS balance_qty,
+               COALESCE(b.quantity_on_hand, 0::numeric(18,4)) AS "balance_qty!",
                (
                    SELECT COUNT(*)::numeric(18,4)
                    FROM serialized_devices sd
                    WHERE sd.item_id = p.item_id
                      AND sd.current_warehouse_id = p.warehouse_id
                      AND sd.status = 'in_warehouse'
-               ) AS serialized_qty
+               ) AS "serialized_qty!"
         FROM inventory_reorder_policies p
         JOIN inventory_warehouses w ON w.id = p.warehouse_id
         JOIN inventory_items i ON i.id = p.item_id
@@ -716,32 +711,30 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
     let mut tx = pool.begin().await?;
 
     for row in policies {
-        let warehouse_id: Uuid = row.get("warehouse_id");
-        let item_id: Uuid = row.get("item_id");
-        let min_stock_qty: Decimal = row.get("min_stock_qty");
-        let reorder_qty: Decimal = row.get("reorder_qty");
-        let item_kind: String = row.get("item_kind");
+        let warehouse_id = row.warehouse_id;
+        let item_id = row.item_id;
+        let min_stock_qty = row.min_stock_qty;
+        let reorder_qty = row.reorder_qty;
+        let item_kind = row.item_kind;
         let current_qty: Decimal = if item_kind == "serialized" {
-            let sq: Decimal = row.get("serialized_qty");
-            let bq: Decimal = row.get("balance_qty");
-            sq.max(bq)
+            row.serialized_qty.max(row.balance_qty)
         } else {
-            row.get("balance_qty")
+            row.balance_qty
         };
 
         let proposal = evaluate_reorder_point(current_qty, min_stock_qty, reorder_qty)
             .map_err(|e| DbError::Validation(e.to_string()))?;
 
         if let Some(prop) = proposal {
-            let existing_open: Option<Uuid> = sqlx::query_scalar(
+            let existing_open: Option<Uuid> = sqlx::query_scalar!(
                 r#"
                 SELECT id FROM inventory_reorder_alerts
                 WHERE warehouse_id = $1 AND item_id = $2 AND status = 'open'
                 LIMIT 1
                 "#,
+                warehouse_id,
+                item_id,
             )
-            .bind(warehouse_id)
-            .bind(item_id)
             .fetch_optional(&mut *tx)
             .await?;
 
@@ -749,7 +742,7 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
                 continue;
             }
 
-            let alert_row = sqlx::query(
+            let alert_row = sqlx::query!(
                 r#"
                 INSERT INTO inventory_reorder_alerts (
                     warehouse_id, item_id, current_qty, min_stock_qty,
@@ -758,21 +751,21 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
                 VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)
                 RETURNING id, created_at
                 "#,
+                warehouse_id,
+                item_id,
+                prop.current_qty,
+                prop.min_stock_qty,
+                prop.shortage_qty,
+                prop.suggested_reorder_qty,
+                REORDER_ALERT_OUTBOX_SUBJECT,
             )
-            .bind(warehouse_id)
-            .bind(item_id)
-            .bind(prop.current_qty)
-            .bind(prop.min_stock_qty)
-            .bind(prop.shortage_qty)
-            .bind(prop.suggested_reorder_qty)
-            .bind(REORDER_ALERT_OUTBOX_SUBJECT)
             .fetch_one(&mut *tx)
             .await?;
 
-            let alert_id: Uuid = alert_row.get("id");
-            let warehouse_code: String = row.get("warehouse_code");
-            let item_sku: String = row.get("item_sku");
-            let item_name: String = row.get("item_name");
+            let alert_id = alert_row.id;
+            let warehouse_code = row.warehouse_code;
+            let item_sku = row.item_sku;
+            let item_name = row.item_name;
 
             let payload = serde_json::json!({
                 "alert_id": alert_id,
@@ -788,7 +781,7 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
                 "target_team": "procurement",
             });
 
-            sqlx::query(
+            sqlx::query!(
                 r#"
                 INSERT INTO outbox_events (
                     aggregate_type, aggregate_id, event_type, subject,
@@ -796,13 +789,13 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, 5)
                 "#,
+                "inventory_reorder_alert",
+                alert_id.to_string(),
+                "reorder_point_triggered",
+                REORDER_ALERT_OUTBOX_SUBJECT,
+                trace_id,
+                payload,
             )
-            .bind("inventory_reorder_alert")
-            .bind(alert_id.to_string())
-            .bind("reorder_point_triggered")
-            .bind(REORDER_ALERT_OUTBOX_SUBJECT)
-            .bind(trace_id)
-            .bind(payload)
             .execute(&mut *tx)
             .await?;
 
@@ -819,7 +812,7 @@ pub async fn evaluate_and_dispatch_reorder_alerts(
                 suggested_reorder_qty: prop.suggested_reorder_qty,
                 status: "open".to_string(),
                 outbox_subject: REORDER_ALERT_OUTBOX_SUBJECT.to_string(),
-                created_at: alert_row.get("created_at"),
+                created_at: alert_row.created_at,
             });
         }
     }
@@ -833,7 +826,8 @@ pub async fn list_reorder_alerts(
     pool: &PgPool,
     status: Option<&str>,
 ) -> Result<Vec<ReorderAlertRecord>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as!(
+        ReorderAlertRecord,
         r#"
         SELECT a.id, a.warehouse_id, a.item_id, i.sku AS item_sku, i.name AS item_name,
                w.code AS warehouse_code, a.current_qty, a.min_stock_qty,
@@ -845,29 +839,12 @@ pub async fn list_reorder_alerts(
         WHERE ($1::text IS NULL OR a.status = $1)
         ORDER BY a.created_at DESC
         "#,
+        status,
     )
-    .bind(status)
     .fetch_all(pool)
     .await?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| ReorderAlertRecord {
-            id: r.get("id"),
-            warehouse_id: r.get("warehouse_id"),
-            item_id: r.get("item_id"),
-            item_sku: r.get("item_sku"),
-            item_name: r.get("item_name"),
-            warehouse_code: r.get("warehouse_code"),
-            current_qty: r.get("current_qty"),
-            min_stock_qty: r.get("min_stock_qty"),
-            shortage_qty: r.get("shortage_qty"),
-            suggested_reorder_qty: r.get("suggested_reorder_qty"),
-            status: r.get("status"),
-            outbox_subject: r.get("outbox_subject"),
-            created_at: r.get("created_at"),
-        })
-        .collect())
+    Ok(rows)
 }
 
 /// Executes a barcode-scanned Stock Opname session, updates warehouse balances to the counted
@@ -888,43 +865,44 @@ pub async fn finalize_barcode_stock_opname(
     );
 
     let mut tx = pool.begin().await?;
-    let session_row = sqlx::query(
+    let session_row = sqlx::query!(
         r#"
         INSERT INTO stock_opname_sessions (opname_number, warehouse_id, status, notes, performed_by)
         VALUES ($1, $2, 'finalized', $3, $4)
         RETURNING id, created_at
         "#,
+        &opname_number,
+        input.warehouse_id,
+        input.notes.as_deref(),
+        input.performed_by,
     )
-    .bind(&opname_number)
-    .bind(input.warehouse_id)
-    .bind(input.notes.as_deref())
-    .bind(input.performed_by)
     .fetch_one(&mut *tx)
     .await?;
 
-    let session_id: Uuid = session_row.get("id");
-    let created_at: DateTime<Utc> = session_row.get("created_at");
+    let session_id = session_row.id;
+    let created_at = session_row.created_at;
 
     let mut total_variance_value = Decimal::ZERO;
     let mut recorded_lines = Vec::with_capacity(input.lines.len());
 
     for line in input.lines {
-        let item_cost: Decimal =
-            sqlx::query_scalar("SELECT standard_unit_cost FROM inventory_items WHERE id = $1")
-                .bind(line.item_id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| DbError::Validation("item opname tidak ditemukan".to_string()))?;
+        let item_cost: Decimal = sqlx::query_scalar!(
+            "SELECT standard_unit_cost FROM inventory_items WHERE id = $1",
+            line.item_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| DbError::Validation("item opname tidak ditemukan".to_string()))?;
 
-        let system_qty: Decimal = sqlx::query_scalar(
+        let system_qty: Decimal = sqlx::query_scalar!(
             r#"
-            SELECT COALESCE(quantity_on_hand, 0::numeric(18,4))
+            SELECT COALESCE(quantity_on_hand, 0::numeric(18,4)) AS "qty!"
             FROM inventory_balances
             WHERE warehouse_id = $1 AND item_id = $2
             "#,
+            input.warehouse_id,
+            line.item_id,
         )
-        .bind(input.warehouse_id)
-        .bind(line.item_id)
         .fetch_optional(&mut *tx)
         .await?
         .unwrap_or(Decimal::ZERO);
@@ -937,7 +915,7 @@ pub async fn finalize_barcode_stock_opname(
         let barcodes_json = serde_json::to_value(&line.scanned_barcodes)
             .map_err(|e| DbError::Validation(e.to_string()))?;
 
-        let line_id: Uuid = sqlx::query_scalar(
+        let line_id: Uuid = sqlx::query_scalar!(
             r#"
             INSERT INTO stock_opname_lines (
                 session_id, item_id, scanned_barcodes, system_qty,
@@ -946,29 +924,29 @@ pub async fn finalize_barcode_stock_opname(
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id
             "#,
+            session_id,
+            line.item_id,
+            barcodes_json,
+            var.system_qty,
+            var.counted_qty,
+            var.variance_qty,
+            item_cost,
+            var.variance_value,
         )
-        .bind(session_id)
-        .bind(line.item_id)
-        .bind(barcodes_json)
-        .bind(var.system_qty)
-        .bind(var.counted_qty)
-        .bind(var.variance_qty)
-        .bind(item_cost)
-        .bind(var.variance_value)
         .fetch_one(&mut *tx)
         .await?;
 
-        sqlx::query(
+        sqlx::query!(
             r#"
             INSERT INTO inventory_balances (warehouse_id, item_id, quantity_on_hand, updated_at)
             VALUES ($1, $2, $3, NOW())
             ON CONFLICT (warehouse_id, item_id)
             DO UPDATE SET quantity_on_hand = EXCLUDED.quantity_on_hand, updated_at = NOW()
             "#,
+            input.warehouse_id,
+            line.item_id,
+            var.counted_qty,
         )
-        .bind(input.warehouse_id)
-        .bind(line.item_id)
-        .bind(var.counted_qty)
         .execute(&mut *tx)
         .await?;
 
@@ -1005,7 +983,7 @@ pub async fn finalize_barcode_stock_opname(
             "JRN-OPN-{}",
             Uuid::new_v4().simple().to_string()[..8].to_ascii_uppercase()
         );
-        let jid: Uuid = sqlx::query_scalar(
+        let jid: Uuid = sqlx::query_scalar!(
             r#"
             INSERT INTO journal_entries (
                 entry_number, entry_date, reference_type, reference_id,
@@ -1014,39 +992,41 @@ pub async fn finalize_barcode_stock_opname(
             VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)
             RETURNING id
             "#,
+            &entry_number,
+            draft.entry_date,
+            draft.reference_type.as_str(),
+            draft.reference_id,
+            &draft.currency,
+            &draft.description,
+            total_debit,
+            &draft.idempotency_key,
         )
-        .bind(&entry_number)
-        .bind(draft.entry_date)
-        .bind(draft.reference_type.as_str())
-        .bind(draft.reference_id)
-        .bind(&draft.currency)
-        .bind(&draft.description)
-        .bind(total_debit)
-        .bind(&draft.idempotency_key)
         .fetch_one(&mut *tx)
         .await?;
 
         for jl in &draft.lines {
-            sqlx::query(
+            sqlx::query!(
                 r#"
                 INSERT INTO journal_entry_lines (journal_entry_id, account_code, debit, credit, memo)
                 VALUES ($1, $2, $3, $4, $5)
                 "#,
+                jid,
+                &jl.account_code,
+                jl.debit,
+                jl.credit,
+                &jl.memo,
             )
-            .bind(jid)
-            .bind(&jl.account_code)
-            .bind(jl.debit)
-            .bind(jl.credit)
-            .bind(&jl.memo)
             .execute(&mut *tx)
             .await?;
         }
 
-        sqlx::query("UPDATE stock_opname_sessions SET journal_entry_id = $2 WHERE id = $1")
-            .bind(session_id)
-            .bind(jid)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query!(
+            "UPDATE stock_opname_sessions SET journal_entry_id = $2 WHERE id = $1",
+            session_id,
+            jid,
+        )
+        .execute(&mut *tx)
+        .await?;
 
         journal_entry_id = Some(jid);
     }

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COALESCE(quantity_on_hand, 0::numeric(18,4)) AS \"qty!\"\n            FROM inventory_balances\n            WHERE warehouse_id = $1 AND item_id = $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "qty!",
+        "type_info": "Numeric"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "488bb1c7a5b75ad511cd9c443e415907285caffd7f8fefe861f5eb0b92adef58"
+}
